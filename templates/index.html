@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RSA Encrypted Data Transfer</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        h1 { color: #333; }
+        textarea { width: 80%; height: 100px; margin-bottom: 10px; padding: 10px; }
+        button { padding: 10px 20px; background-color: #007bff; color: white; border: none; cursor: pointer; }
+        button:hover { background-color: #0056b3; }
+        .container { margin-top: 20px; border: 1px solid #ccc; padding: 15px; border-radius: 5px; background-color: #f9f9f9; }
+        pre { background-color: #eee; padding: 10px; border-radius: 5px; overflow-x: auto; }
+        .navbar { margin-bottom: 20px; }
+        .navbar a { margin-right: 15px; text-decoration: none; color: #007bff; }
+        .flash-message { padding: 10px; margin-bottom: 10px; border-radius: 5px; }
+        .flash-success { background-color: #d4edda; color: #155724; border-color: #c3e6cb; }
+        .flash-danger { background-color: #f8d7da; color: #721c24; border-color: #f5c6cb; }
+        .flash-info { background-color: #d1ecf1; color: #0c5460; border-color: #bee5eb; }
+    </style>
+</head>
+<body>
+    <div class="navbar">
+        <a href="{{ url_for('index') }}">Главная</a>
+        {% if session.get('user_id') %}
+            <a href="{{ url_for('logout') }}">Выйти</a>
+        {% else %}
+            <a href="{{ url_for('register') }}">Регистрация</a>
+            <a href="{{ url_for('login') }}">Войти</a>
+        {% endif %}
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                <div class="flash-message flash-{{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <h1>RSA Encrypted Data Transfer</h1>
+
+    {% if session.get('user_id') %}
+    <div class="container">
+        <h2>Public Key</h2>
+        <pre id="publicKeyDisplay"></pre>
+        <button onclick="getPublicKey()">Get Public Key</button>
+    </div>
+
+    <div class="container">
+        <h2>Send Encrypted Message</h2>
+        <label for="recipient">Выберите получателя:</label>
+        <select id="recipientSelect">
+            <!-- Список пользователей будет загружен сюда JS -->
+        </select><br><br>
+        <textarea id="dataInput" placeholder="Введите ваше секретное сообщение здесь..."></textarea><br>
+        <button onclick="encryptAndSend()">Отправить зашифрованное сообщение</button>
+    </div>
+
+    <div class="container">
+        <h2>Encrypted Data (отправлено)</h2>
+        <pre id="encryptedDataDisplay"></pre>
+    </div>
+
+    <div class="container">
+        <h2>Полученные сообщения</h2>
+        <div id="receivedMessagesList">
+            <!-- Полученные сообщения будут отображаться здесь -->
+            <p>Загрузка сообщений...</p>
+        </div>
+    </div>
+
+    {% else %}
+    <p>Пожалуйста, войдите или зарегистрируйтесь, чтобы использовать приложение.</p>
+    {% endif %}
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsencrypt/3.3.0/jsencrypt.min.js"></script>
+    <script>
+        let publicKey = '';
+        const jse = new JSEncrypt();
+        let users = [];
+
+        document.addEventListener('DOMContentLoaded', () => {
+            if ("{{ session.get('user_id') }}") {
+                getPublicKey();
+                loadUsers();
+                loadReceivedMessages(); // Новая функция для загрузки полученных сообщений
+            }
+        });
+
+        async function getPublicKey() {
+            const response = await fetch('/public-key');
+            const data = await response.json();
+            publicKey = data.public_key;
+            document.getElementById('publicKeyDisplay').innerText = publicKey;
+            jse.setPublicKey(publicKey);
+        }
+
+        async function loadUsers() {
+            const response = await fetch('/users');
+            users = await response.json();
+            const recipientSelect = document.getElementById('recipientSelect');
+            recipientSelect.innerHTML = '';
+            if (users.length === 0) {
+                recipientSelect.innerHTML = '<option value="">Нет других пользователей</option>';
+                recipientSelect.disabled = true;
+            } else {
+                users.forEach(user => {
+                    const option = document.createElement('option');
+                    option.value = user.id;
+                    option.innerText = user.username;
+                    recipientSelect.appendChild(option);
+                });
+                recipientSelect.disabled = false;
+            }
+        }
+
+        async function encryptAndSend() {
+            const data = document.getElementById('dataInput').value;
+            const recipientId = document.getElementById('recipientSelect').value;
+
+            if (!publicKey) {
+                alert('Пожалуйста, получите публичный ключ сначала!');
+                return;
+            }
+            if (!recipientId) {
+                alert('Пожалуйста, выберите получателя!');
+                return;
+            }
+            if (!data) {
+                alert('Пожалуйста, введите сообщение!');
+                return;
+            }
+
+            const encrypted = jse.encrypt(data);
+            
+            if (!encrypted) {
+                alert('Шифрование не удалось. Данные могут быть слишком длинными для RSA.');
+                return;
+            }
+
+            const response = await fetch('/encrypt-and-decrypt', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ encrypted_data: encrypted, recipient_id: recipientId })
+            });
+            const result = await response.json();
+            if (result.message) {
+                document.getElementById('encryptedDataDisplay').innerText = result.message;
+                document.getElementById('dataInput').value = ''; // Очистить поле ввода
+                flashMessage('success', 'Сообщение успешно отправлено!');
+            } else if (result.error) {
+                document.getElementById('encryptedDataDisplay').innerText = 'Ошибка: ' + result.error;
+                flashMessage('danger', 'Ошибка отправки сообщения: ' + result.error);
+            }
+            loadReceivedMessages(); // Обновить список полученных сообщений
+        }
+
+        async function loadReceivedMessages() {
+            const response = await fetch('/messages'); // Будет создан новый маршрут /messages
+            const messages = await response.json();
+            const messagesList = document.getElementById('receivedMessagesList');
+            messagesList.innerHTML = ''; // Очистить предыдущие сообщения
+
+            if (messages.length === 0) {
+                messagesList.innerHTML = '<p>У вас нет новых сообщений.</p>';
+                return;
+            }
+
+            messages.forEach(msg => {
+                const messageDiv = document.createElement('div');
+                messageDiv.className = 'container';
+                messageDiv.style.marginBottom = '10px';
+                messageDiv.innerHTML = `
+                    <h4>От: ${msg.sender_username} (${new Date(msg.timestamp).toLocaleString()})</h4>
+                    <p>Зашифрованное содержание: <pre>${msg.encrypted_content}</pre></p>
+                    <button onclick="decryptMessage('${msg.encrypted_content}', '${msg.id}', this)">Расшифровать</button>
+                    <pre id="decryptedContent-${msg.id}" style="margin-top: 10px;"></pre>
+                `;
+                messagesList.appendChild(messageDiv);
+            });
+        }
+
+        async function decryptMessage(encryptedContent, messageId, buttonElement) {
+            try {
+                const response = await fetch('/decrypt-message', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ encrypted_content: encryptedContent })
+                });
+                const result = await response.json();
+
+                if (result.decrypted_data) {
+                    document.getElementById(`decryptedContent-${messageId}`).innerText = result.decrypted_data;
+                    buttonElement.style.display = 'none'; // Скрыть кнопку после расшифровки
+                } else if (result.error) {
+                    alert('Ошибка при расшифровке на сервере: ' + result.error);
+                } else {
+                    alert('Расшифровка не удалась. Неожиданный ответ сервера.');
+                }
+            } catch (e) {
+                alert('Ошибка при отправке на расшифровку: ' + e.message);
+            }
+        }
+
+        function flashMessage(category, message) {
+            const messagesDiv = document.createElement('div');
+            messagesDiv.className = `flash-message flash-${category}`;
+            messagesDiv.innerText = message;
+            document.body.insertBefore(messagesDiv, document.body.firstChild);
+            setTimeout(() => messagesDiv.remove(), 5000);
+        }
+    </script>
+</body>
+</html>

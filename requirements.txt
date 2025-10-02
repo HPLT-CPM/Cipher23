@@ -1,0 +1,4 @@
+pycryptodome
+Flask
+Flask-SQLAlchemy
+Gunicorn
